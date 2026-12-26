@@ -1,0 +1,184 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Dellivery NDR Rescue — Ops Console</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+</head>
+<body class="bg-slate-950 text-slate-100 min-h-screen font-sans">
+  <div class="max-w-7xl mx-auto p-6">
+    <header class="flex items-center justify-between mb-6">
+      <div>
+        <h1 class="text-2xl font-bold text-white">Dellivery NDR Rescue</h1>
+        <p class="text-sm text-slate-400">Live WhatsApp rescue console, timeline & unit economics</p>
+      </div>
+      <button onclick="loadAll()" class="px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-sm font-medium">
+        Refresh
+      </button>
+    </header>
+
+    <!-- KPI Cards -->
+    <section id="kpis" class="grid grid-cols-2 md:grid-cols-5 gap-4 mb-6">
+      <div class="bg-slate-900 border border-slate-800 rounded-xl p-4"><div class="text-xs text-slate-400">Contacted</div><div id="kpi-contacted" class="text-2xl font-bold mt-1">0</div></div>
+      <div class="bg-slate-900 border border-slate-800 rounded-xl p-4"><div class="text-xs text-slate-400">Resolved</div><div id="kpi-resolved" class="text-2xl font-bold mt-1">0</div></div>
+      <div class="bg-slate-900 border border-slate-800 rounded-xl p-4"><div class="text-xs text-slate-400">Rescued</div><div id="kpi-rescued" class="text-2xl font-bold text-emerald-400 mt-1">0</div></div>
+      <div class="bg-slate-900 border border-slate-800 rounded-xl p-4"><div class="text-xs text-slate-400">Rescued %</div><div id="kpi-pct" class="text-2xl font-bold mt-1">0%</div></div>
+      <div class="bg-slate-900 border border-slate-800 rounded-xl p-4"><div class="text-xs text-slate-400">Cost / Rescue</div><div id="kpi-cost" class="text-2xl font-bold text-sky-400 mt-1">₹0.00</div></div>
+    </section>
+
+    <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
+      <!-- Conversation List -->
+      <div class="bg-slate-900 border border-slate-800 rounded-xl p-4 flex flex-col max-h-[640px]">
+        <div class="flex gap-2 mb-3">
+          <select id="filter-lang" onchange="loadConversations()" class="bg-slate-800 text-xs rounded px-2 py-1.5 w-1/2">
+            <option value="">All languages</option>
+            <option value="en">English</option>
+            <option value="hi">Hindi</option>
+            <option value="hinglish">Hinglish</option>
+            <option value="ta">Tamil</option>
+          </select>
+          <select id="filter-status" onchange="loadConversations()" class="bg-slate-800 text-xs rounded px-2 py-1.5 w-1/2">
+            <option value="">All statuses</option>
+            <option value="open">Open</option>
+            <option value="resolved_rescheduled">Rescheduled</option>
+            <option value="resolved_address">Address Updated</option>
+            <option value="resolved_prepaid">COD → Prepaid</option>
+            <option value="resolved_rto">RTO</option>
+            <option value="opted_out">Opted Out</option>
+            <option value="closed_abuse">Closed (Abuse)</option>
+          </select>
+        </div>
+        <div id="conv-list" class="space-y-2 overflow-y-auto flex-1 pr-1">
+          <p class="text-xs text-slate-500">No conversations yet.</p>
+        </div>
+      </div>
+
+      <!-- Chat & Human Takeover -->
+      <div class="bg-slate-900 border border-slate-800 rounded-xl p-4 flex flex-col max-h-[640px]">
+        <div class="flex items-center justify-between border-b border-slate-800 pb-3 mb-3">
+          <div>
+            <div id="chat-title" class="font-semibold text-sm">Select a conversation</div>
+            <div id="chat-subtitle" class="text-xs text-slate-400"></div>
+          </div>
+          <button id="takeover-btn" onclick="toggleTakeover()" class="hidden px-3 py-1.5 rounded text-xs font-medium bg-amber-600 hover:bg-amber-500">
+            Take Over
+          </button>
+        </div>
+        <div id="chat-messages" class="space-y-2 overflow-y-auto flex-1 pr-1 mb-3"></div>
+        <div id="reply-box" class="hidden flex gap-2">
+          <input id="reply-input" type="text" placeholder="Reply as NDR desk agent..." class="flex-1 bg-slate-800 rounded px-3 py-2 text-sm focus:outline-none" />
+          <button onclick="sendHumanReply()" class="px-4 py-2 bg-emerald-600 hover:bg-emerald-500 rounded text-sm font-medium">Send</button>
+        </div>
+      </div>
+
+      <!-- Shipment Timeline -->
+      <div class="bg-slate-900 border border-slate-800 rounded-xl p-4 flex flex-col max-h-[640px]">
+        <h2 class="font-semibold text-sm border-b border-slate-800 pb-3 mb-3">Shipment Timeline</h2>
+        <div id="timeline" class="space-y-2 overflow-y-auto flex-1 text-xs pr-1">
+          <p class="text-slate-500">Select a conversation to view events.</p>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    let selectedId = null;
+    let currentTakeover = false;
+
+    async function loadSummary() {
+      const res = await fetch('/api/ops/summary');
+      const d = await res.json();
+      document.getElementById('kpi-contacted').textContent = d.contacted;
+      document.getElementById('kpi-resolved').textContent = d.resolved;
+      document.getElementById('kpi-rescued').textContent = d.rescued;
+      document.getElementById('kpi-pct').textContent = `${d.rescued_pct}%`;
+      document.getElementById('kpi-cost').textContent = `₹${d.cost_per_rescue_inr.toFixed(4)}`;
+    }
+
+    async function loadConversations() {
+      const lang = document.getElementById('filter-lang').value;
+      const status = document.getElementById('filter-status').value;
+      const qs = new URLSearchParams();
+      if (lang) qs.set('language', lang);
+      if (status) qs.set('status', status);
+      const res = await fetch('/api/ops/conversations?' + qs.toString());
+      const { conversations } = await res.json();
+      const el = document.getElementById('conv-list');
+      if (!conversations.length) {
+        el.innerHTML = '<p class="text-xs text-slate-500">No matching conversations.</p>';
+        return;
+      }
+      el.innerHTML = conversations.map(c => `
+        <button onclick="selectConversation('${c.id}')" class="w-full text-left p-3 rounded-lg border ${selectedId === c.id ? 'border-emerald-500 bg-slate-800' : 'border-slate-800 bg-slate-950 hover:bg-slate-800'}">
+          <div class="flex justify-between items-center">
+            <span class="font-medium text-xs">${c.awb}</span>
+            <span class="text-[10px] px-2 py-0.5 rounded bg-slate-700">${c.language}</span>
+          </div>
+          <div class="text-[11px] text-slate-400 mt-1">${c.ndr_reason || 'NDR'} • ${c.status}</div>
+        </button>
+      `).join('');
+    }
+
+    async function selectConversation(id) {
+      selectedId = id;
+      const res = await fetch(`/api/ops/conversations/${id}`);
+      const { conversation, messages, timeline } = await res.json();
+      currentTakeover = !!conversation.human_takeover;
+      document.getElementById('chat-title').textContent = `AWB ${conversation.awb} (${conversation.brand})`;
+      document.getElementById('chat-subtitle').textContent = `Status: ${conversation.status} • Cost: ₹${(conversation.cost_inr || 0).toFixed(4)}`;
+      const btn = document.getElementById('takeover-btn');
+      btn.classList.remove('hidden');
+      btn.textContent = currentTakeover ? 'Release to AI' : 'Take Over';
+      document.getElementById('reply-box').classList.remove('hidden');
+
+      document.getElementById('chat-messages').innerHTML = messages.map(m => {
+        const isCust = m.role === 'customer';
+        const isHuman = m.role === 'human_agent';
+        return `<div class="p-2.5 rounded-lg text-xs max-w-[90%] ${isCust ? 'bg-slate-800 mr-auto' : isHuman ? 'bg-amber-900/50 border border-amber-700 ml-auto' : 'bg-emerald-900/40 border border-emerald-800 ml-auto'}">
+          <div class="text-[10px] text-slate-400 mb-0.5">${m.role}</div>
+          <div>${m.text}</div>
+        </div>`;
+      }).join('');
+
+      document.getElementById('timeline').innerHTML = timeline.map(e => `
+        <div class="p-2 rounded bg-slate-950 border border-slate-800">
+          <div class="font-medium text-emerald-400">${e.event_type}</div>
+          <div class="text-slate-400 break-all">${e.payload_json}</div>
+          <div class="text-[10px] text-slate-500 mt-0.5">${e.created_at}</div>
+        </div>
+      `).join('');
+      loadConversations();
+    }
+
+    async function toggleTakeover() {
+      if (!selectedId) return;
+      await fetch(`/api/ops/conversations/${selectedId}/takeover`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ enabled: !currentTakeover })
+      });
+      selectConversation(selectedId);
+    }
+
+    async function sendHumanReply() {
+      const input = document.getElementById('reply-input');
+      const text = input.value.trim();
+      if (!selectedId || !text) return;
+      await fetch(`/api/ops/conversations/${selectedId}/reply`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ text })
+      });
+      input.value = '';
+      selectConversation(selectedId);
+    }
+
+    function loadAll() {
+      loadSummary();
+      loadConversations();
+    }
+    loadAll();
+  </script>
+</body>
+</html>

@@ -1,0 +1,17 @@
+{
+  "default": {
+    "tone": "polite, concise, helpful",
+    "allowed_actions": ["reschedule", "address_correction", "cod_to_prepaid", "rto_confirm"],
+    "languages": ["en", "hinglish", "hi", "ta"]
+  },
+  "acme_fashion": {
+    "tone": "warm and conversational",
+    "allowed_actions": ["reschedule", "address_correction", "cod_to_prepaid", "rto_confirm"],
+    "languages": ["en", "hinglish", "hi"]
+  },
+  "south_kart": {
+    "tone": "respectful and direct",
+    "allowed_actions": ["reschedule", "address_correction", "rto_confirm"],
+    "languages": ["en", "ta"]
+  }
+}
