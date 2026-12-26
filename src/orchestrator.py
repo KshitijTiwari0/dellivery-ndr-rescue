@@ -136,7 +136,7 @@ def process_customer_message(conv_id: str, text: str) -> List[Dict[str, str]]:
         update_conversation(conv_id, status="resolved_prepaid", outcome="cod_to_prepaid")
         log_event(conv_id, conv["awb"], "tms_cod_to_prepaid", {})
 
-    elif decision.intent == "reschedule" and decision.ready_to_write_tms:
+    elif decision.intent == "reschedule" and decision.reschedule_date and decision.reschedule_slot:
         if decision.reschedule_date and decision.reschedule_slot in VALID_SLOTS:
             ok, err = is_valid_reschedule_date(decision.reschedule_date)
             if not ok:
