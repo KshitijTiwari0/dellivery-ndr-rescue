@@ -99,13 +99,4 @@ git add eval/run_eval.py README.md
 git commit -m "Add final README with verified 300-conv benchmark and live edge-case checks"
 git push
 
-## Relevant Screenshots:
-
-
-
-![alt text](1f099b62-5a64-4dd8-b295-91ab38a13dcf.png)
-
-![alt text](Outcomes/O2.png)
-
-dellivery-ndr-rescue/Outcomes/eval.png
 
