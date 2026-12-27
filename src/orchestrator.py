@@ -1,6 +1,6 @@
 import re
 from typing import Dict, List, Tuple
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from src.db import (
     add_cost,
     add_message,
