@@ -1,6 +1,7 @@
 import os
 from pathlib import Path
 from typing import Optional
+
 from dotenv import load_dotenv
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse
@@ -18,7 +19,11 @@ from src.db import (
     log_event,
     update_conversation,
 )
-from src.orchestrator import opening_message, process_customer_message
+from src.orchestrator import (
+    opening_message,
+    process_customer_message,
+    trigger_no_reply_reminder,
+)
 from src.tms_client import TMSClient
 
 app = FastAPI(title="Dellivery NDR Rescue")
@@ -79,7 +84,10 @@ def ops_summary():
 
 @app.get("/api/ops/conversations")
 def ops_list_conversations(status: Optional[str] = None, language: Optional[str] = None):
-    query = "SELECT id, awb, brand, ndr_reason, language, status, outcome, human_takeover, cost_inr, updated_at FROM conversations WHERE 1=1"
+    query = (
+        "SELECT id, awb, brand, ndr_reason, language, status, outcome, human_takeover, cost_inr, updated_at "
+        "FROM conversations WHERE 1=1"
+    )
     params = []
     if status:
         query += " AND status = ?"
@@ -131,6 +139,14 @@ def ops_human_reply(conversation_id: str, req: CustomerMessageRequest):
     add_message(conversation_id, "human_agent", req.text)
     log_event(conversation_id, conv["awb"], "human_reply", {"text": req.text})
     return {"ok": True}
+
+
+@app.post("/api/ops/conversations/{conversation_id}/reminder")
+def ops_send_reminder(conversation_id: str):
+    try:
+        return trigger_no_reply_reminder(conversation_id)
+    except ValueError:
+        raise HTTPException(status_code=404, detail="Conversation not found")
 
 
 # --- Required Automated Eval Hooks ---

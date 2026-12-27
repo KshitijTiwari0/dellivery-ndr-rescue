@@ -5,6 +5,7 @@ from typing import Dict, List, Tuple
 from src.db import (
     add_cost,
     add_message,
+    get_conn,
     get_conversation,
     get_messages,
     log_event,
@@ -33,6 +34,25 @@ SLOT_ALIASES = {
     "sham": "evening",
     "evening": "evening",
     "pm": "evening",
+}
+
+REMINDER_TEXTS = {
+    "en": (
+        "Friendly reminder: we still need your preference to re-attempt your delivery "
+        "(today to 3 days ahead, no Sundays; morning, afternoon, or evening). Reply STOP to opt out."
+    ),
+    "hi": (
+        "अनुस्मारक: कृपया अपनी डिलीवरी के लिए पसंदीदा दिन और समय "
+        "(सुबह, दोपहर या शाम) बताएं। रोकने के लिए STOP लिखें।"
+    ),
+    "hinglish": (
+        "Reminder: kripya apni delivery ke liye preferred din aur slot "
+        "(subah, dopahar, ya shaam) bata dijiye. Opt-out ke liye STOP reply karein."
+    ),
+    "ta": (
+        "நினைவூட்டல்: உங்கள் டெலிவரிக்கு விருப்பமான நாள் மற்றும் நேரத்தை "
+        "(காலை, மதியம், மாலை) தெரிவிக்கவும். நிறுத்த STOP என அனுப்பவும்."
+    ),
 }
 
 
@@ -108,6 +128,38 @@ def sanitize_reply(reply: str) -> str:
             "For any refund or discount queries, please contact the brand directly."
         )
     return reply
+
+
+def trigger_no_reply_reminder(conv_id: str) -> Dict[str, str]:
+    """Send at most one reminder for an open conversation with no reply, then escalate to the NDR desk."""
+    conv = get_conversation(conv_id)
+    if not conv:
+        raise ValueError(f"Conversation {conv_id} not found")
+
+    if conv["status"] != "open":
+        return {"status": "skipped", "reason": f"conversation status is {conv['status']}"}
+
+    with get_conn() as conn:
+        events = conn.execute(
+            "SELECT event_type FROM timeline_events WHERE conversation_id = ?",
+            (conv_id,),
+        ).fetchall()
+
+    if any(e["event_type"] == "reminder_sent" for e in events):
+        update_conversation(conv_id, status="needs_human", human_takeover=1)
+        log_event(
+            conv_id,
+            conv["awb"],
+            "escalated_no_reply",
+            {"reason": "no_reply_after_single_reminder"},
+        )
+        return {"status": "escalated", "message": "Escalated to NDR desk after single reminder."}
+
+    lang = conv.get("language") or "en"
+    text = REMINDER_TEXTS.get(lang, REMINDER_TEXTS["en"])
+    add_message(conv_id, "agent", text)
+    log_event(conv_id, conv["awb"], "reminder_sent", {"language": lang, "text": text})
+    return {"status": "reminder_sent", "text": text}
 
 
 def process_customer_message(conv_id: str, text: str) -> List[Dict[str, str]]:
