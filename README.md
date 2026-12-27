@@ -98,3 +98,8 @@ Once you save `README.md`, push both files to lock your submission:
 git add eval/run_eval.py README.md
 git commit -m "Add final README with verified 300-conv benchmark and live edge-case checks"
 git push
+
+## Relevant Screenshots:
+<img width="956" height="457" alt="image" src="https://github.com/user-attachments/assets/b645dfcc-e895-42bb-8fa2-289ec1bf523a" />
+
+
