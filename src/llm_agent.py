@@ -3,6 +3,7 @@ from typing import List, Literal, Optional
 from openai import OpenAI
 from pydantic import BaseModel, Field
 from src.pii import redact_pii
+from datetime import datetime, timedelta, timezone
 
 client = OpenAI(api_key=os.getenv("OPENAI_API_KEY"))
 
@@ -54,9 +55,24 @@ def run_turn(
     known_address: str = "",
     model: str = "gpt-4o-mini",
 ) -> tuple:
+    # <-- NEW: compute today & tomorrow in IST
+    ist_now = datetime.now(timezone(timedelta(hours=5, minutes=30)))
+    today_str = ist_now.strftime("%Y-%m-%d (%A)")
+    tomorrow_str = (ist_now + timedelta(days=1)).strftime("%Y-%m-%d (%A)")
+
+    # <-- REPLACED: messages block with IST date context & write-back rule
     messages = [
         {"role": "system", "content": SYSTEM_PROMPT},
-        {"role": "system", "content": f"Context: NDR failure reason is '{ndr_reason}'."},
+        {
+            "role": "system",
+            "content": (
+                f"Today's date (IST) is {today_str}. Tomorrow ('kal') is {tomorrow_str}. "
+                f"NDR failure reason is '{ndr_reason}'. "
+                "Whenever the customer gives a valid date (like today/tomorrow/kal) and slot (morning/afternoon/evening), "
+                "set intent='reschedule', populate reschedule_date as YYYY-MM-DD, reschedule_slot, AND set ready_to_write_tms=true. "
+                "If the chosen date is a Sunday, do NOT set ready_to_write_tms=true; politely ask them to pick another day."
+            ),
+        },
     ]
 
     for turn in customer_turns:

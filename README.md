@@ -100,6 +100,12 @@ git commit -m "Add final README with verified 300-conv benchmark and live edge-c
 git push
 
 ## Relevant Screenshots:
-<img width="956" height="457" alt="image" src="https://github.com/user-attachments/assets/b645dfcc-e895-42bb-8fa2-289ec1bf523a" />
 
+
+
+![alt text](1f099b62-5a64-4dd8-b295-91ab38a13dcf.png)
+
+![alt text](Outcomes/O2.png)
+
+dellivery-ndr-rescue/Outcomes/eval.png
 
