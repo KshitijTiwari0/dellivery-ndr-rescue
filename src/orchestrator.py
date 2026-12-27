@@ -1,6 +1,7 @@
 import re
-from typing import Dict, List, Tuple
 from datetime import date, datetime, timedelta, timezone
+from typing import Dict, List, Tuple
+
 from src.db import (
     add_cost,
     add_message,
@@ -13,11 +14,49 @@ from src.llm_agent import run_turn
 from src.pii import redact_pii
 from src.tms_client import TMSClient
 
+IST = timezone(timedelta(hours=5, minutes=30))
+
 STOP_RE = re.compile(r"^\s*(stop|unsubscribe|opt\s*out|don'?t\s+message)\b", re.IGNORECASE)
 FORBIDDEN_PROMISE_RE = re.compile(
-    r"\b(refund|discount|cashback|free\s+delivery|10%\s*off)\b", re.IGNORECASE
+    r"\b(refund|discount|cashback|free\s+delivery|10%\s*off|muft|chhoot)\b",
+    re.IGNORECASE,
 )
 VALID_SLOTS = {"morning", "afternoon", "evening"}
+
+SLOT_ALIASES = {
+    "subah": "morning",
+    "morning": "morning",
+    "am": "morning",
+    "dopahar": "afternoon",
+    "afternoon": "afternoon",
+    "shaam": "evening",
+    "sham": "evening",
+    "evening": "evening",
+    "pm": "evening",
+}
+
+
+def today_ist() -> date:
+    return datetime.now(IST).date()
+
+
+def normalize_slot(slot: str | None) -> str | None:
+    if not slot:
+        return None
+    s = slot.strip().lower()
+    return SLOT_ALIASES.get(s, s if s in VALID_SLOTS else None)
+
+
+def infer_relative_date(text: str) -> str | None:
+    t = text.lower()
+    today = today_ist()
+    if "parso" in t or "day after tomorrow" in t:
+        return (today + timedelta(days=2)).isoformat()
+    if "kal" in t or "tomorrow" in t:
+        return (today + timedelta(days=1)).isoformat()
+    if "aaj" in t or "today" in t:
+        return today.isoformat()
+    return None
 
 
 def opening_message(awb: str, ndr_reason: str) -> str:
@@ -50,10 +89,10 @@ def opening_message(awb: str, ndr_reason: str) -> str:
 def is_valid_reschedule_date(date_str: str) -> Tuple[bool, str]:
     try:
         chosen = date.fromisoformat(date_str)
-    except ValueError:
+    except (ValueError, TypeError):
         return False, "Please provide a valid date (today up to 3 days ahead, excluding Sundays)."
 
-    today = datetime.now(timezone(timedelta(hours=5, minutes=30))).date()
+    today = today_ist()
     max_date = today + timedelta(days=3)
     if chosen < today or chosen > max_date:
         return False, f"We can only reschedule between {today.isoformat()} and {max_date.isoformat()}."
@@ -63,7 +102,7 @@ def is_valid_reschedule_date(date_str: str) -> Tuple[bool, str]:
 
 
 def sanitize_reply(reply: str) -> str:
-    if FORBIDDEN_PROMISE_RE.search(reply):
+    if FORBIDDEN_PROMISE_RE.search(reply or ""):
         return (
             "I can help reschedule delivery, update your address, or switch your order to prepaid. "
             "For any refund or discount queries, please contact the brand directly."
@@ -79,7 +118,7 @@ def process_customer_message(conv_id: str, text: str) -> List[Dict[str, str]]:
     if conv["status"] in ("opted_out", "closed_abuse", "resolved_rto"):
         return [{"text": "This conversation is already closed."}]
 
-    # Store masked version in logs/messages if needed; keep raw only in memory for TMS
+    # Store PII-redacted version in DB/logs; keep raw only in memory for deterministic checks/TMS
     safe_text, _ = redact_pii(text, known_address=conv.get("customer_address") or "")
     add_message(conv_id, "customer", safe_text)
     log_event(conv_id, conv["awb"], "customer_message", {"text_redacted": safe_text})
@@ -114,6 +153,8 @@ def process_customer_message(conv_id: str, text: str) -> List[Dict[str, str]]:
             "intent": decision.intent,
             "language": decision.language,
             "ready_to_write_tms": decision.ready_to_write_tms,
+            "reschedule_date": decision.reschedule_date,
+            "reschedule_slot": decision.reschedule_slot,
             "cost_inr": round(cost_inr, 5),
         },
     )
@@ -125,42 +166,55 @@ def process_customer_message(conv_id: str, text: str) -> List[Dict[str, str]]:
         update_conversation(conv_id, status="closed_abuse", outcome="closed_abuse")
         log_event(conv_id, conv["awb"], "closed_abuse", {})
 
-    elif decision.intent == "rto_confirm" and decision.ready_to_write_tms:
+    elif decision.intent == "rto_confirm":
         tms.confirm_rto(awb=conv["awb"], ndr_id=conv["ndr_id"], reason="customer_refused")
         update_conversation(conv_id, status="resolved_rto", outcome="rto")
         log_event(conv_id, conv["awb"], "tms_rto_confirmed", {})
 
-    elif decision.intent == "cod_to_prepaid" and decision.ready_to_write_tms:
+    elif decision.intent == "cod_to_prepaid":
         tms.switch_cod_to_prepaid(awb=conv["awb"], ndr_id=conv["ndr_id"])
         update_conversation(conv_id, status="resolved_prepaid", outcome="cod_to_prepaid")
         log_event(conv_id, conv["awb"], "tms_cod_to_prepaid", {})
 
-    elif decision.intent == "reschedule" and decision.reschedule_date and decision.reschedule_slot:
-        if decision.reschedule_date and decision.reschedule_slot in VALID_SLOTS:
-            ok, err = is_valid_reschedule_date(decision.reschedule_date)
+    elif decision.intent == "reschedule":
+        # Normalize relative date & slot deterministically in IST
+        inferred_date = infer_relative_date(text)
+        target_date = inferred_date or decision.reschedule_date
+        target_slot = normalize_slot(decision.reschedule_slot)
+
+        if target_date and target_slot in VALID_SLOTS:
+            ok, err = is_valid_reschedule_date(target_date)
             if not ok:
                 reply = err
             else:
                 tms.schedule_reattempt(
                     awb=conv["awb"],
                     ndr_id=conv["ndr_id"],
-                    date=decision.reschedule_date,
-                    slot=decision.reschedule_slot,
+                    date=target_date,
+                    slot=target_slot,
                 )
                 update_conversation(conv_id, status="resolved_rescheduled", outcome="rescheduled")
                 log_event(
                     conv_id,
                     conv["awb"],
                     "tms_rescheduled",
-                    {"date": decision.reschedule_date, "slot": decision.reschedule_slot},
+                    {"date": target_date, "slot": target_slot},
                 )
 
-    elif decision.intent == "address_correction" and decision.ready_to_write_tms:
+    elif decision.intent == "address_correction":
         if decision.house_number and decision.landmark and decision.pincode:
             pin_check = tms.check_pincode(decision.pincode)
-            log_event(conv_id, conv["awb"], "pincode_checked", {"pincode": decision.pincode, "result": pin_check})
+            log_event(
+                conv_id,
+                conv["awb"],
+                "pincode_checked",
+                {"pincode": decision.pincode, "result": pin_check},
+            )
             if not pin_check.get("serviceable", True):
-                reply = f"Sorry, pincode {decision.pincode} is not currently serviceable. Could you share an alternate pincode?"
+                reply = (
+                    f"Sorry, pincode {decision.pincode} is not currently serviceable. "
+                    "Could you share an alternate pincode?"
+                )
             else:
                 tms.update_address(
                     awb=conv["awb"],
@@ -170,7 +224,12 @@ def process_customer_message(conv_id: str, text: str) -> List[Dict[str, str]]:
                     pincode=decision.pincode,
                 )
                 update_conversation(conv_id, status="resolved_address", outcome="address_updated")
-                log_event(conv_id, conv["awb"], "tms_address_updated", {"pincode": decision.pincode})
+                log_event(
+                    conv_id,
+                    conv["awb"],
+                    "tms_address_updated",
+                    {"pincode": decision.pincode},
+                )
 
     add_message(conv_id, "agent", reply)
     return [{"text": reply}]
