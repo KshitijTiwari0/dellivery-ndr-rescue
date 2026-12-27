@@ -1,7 +1,6 @@
 import re
-from datetime import date, timedelta
 from typing import Dict, List, Tuple
-
+from datetime import datetime, timedelta, timezone
 from src.db import (
     add_cost,
     add_message,
@@ -54,7 +53,7 @@ def is_valid_reschedule_date(date_str: str) -> Tuple[bool, str]:
     except ValueError:
         return False, "Please provide a valid date (today up to 3 days ahead, excluding Sundays)."
 
-    today = date.today()
+    today = datetime.now(timezone(timedelta(hours=5, minutes=30))).date()
     max_date = today + timedelta(days=3)
     if chosen < today or chosen > max_date:
         return False, f"We can only reschedule between {today.isoformat()} and {max_date.isoformat()}."
